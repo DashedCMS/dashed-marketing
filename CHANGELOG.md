@@ -2,6 +2,10 @@
 
 All notable changes to `dashed-marketing`.
 
+## v4.35.0 - 2026-12-01
+
+- SEO-audit meta-voorstellen: het zoekwoord en de merkregels gaan mee in de prompt, de tekst loopt door `SeoTextQuality` uit dashed-seo (achter `class_exists`) met een herkansing, en afwijzen kan met reden en in bulk. Een toegepast voorstel kan niet meer afgewezen worden; dat draai je terug.
+
 ## v4.34.0 - 2026-11-19
 
 ### Added
