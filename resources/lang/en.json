@@ -561,5 +561,11 @@
     "Concept bekijken": "View draft",
     "Producten": "Products",
     "Productgroepen": "Product groups",
-    "Artikelen": "Articles"
+    "Artikelen": "Articles",
+    ":aantal meta voorstellen afgewezen": ":aantal meta suggestions rejected",
+    "Reden bij afwijzen (optioneel)": "Reason for rejection (optional)",
+    "Aangevinkte afwijzen": "Reject selected",
+    "Let op, dit voorstel voldoet niet aan alle regels": "Note, this suggestion does not meet all rules",
+    "Alle aangevinkte meta-voorstellen afwijzen?": "Reject all selected meta suggestions?",
+    "Reden: :reden": "Reason: :reden"
 }
