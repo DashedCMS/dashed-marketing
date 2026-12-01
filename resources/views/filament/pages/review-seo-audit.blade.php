@@ -308,12 +308,36 @@
 
         {{-- Meta tab --}}
         <div x-show="tab === 'meta'" class="space-y-4">
+            @if($record->metaSuggestions->whereIn('status', ['pending', 'edited'])->isNotEmpty())
+                <div class="flex flex-wrap items-end gap-2">
+                    <label class="flex-1 text-sm">
+                        <span class="text-xs font-medium uppercase text-gray-500">{{ __('Reden bij afwijzen (optioneel)') }}</span>
+                        <input type="text" wire:model="metaRejectReason" maxlength="1000" class="mt-1 block w-full rounded-lg border-gray-300 text-sm dark:border-white/10 dark:bg-gray-950 dark:text-white" />
+                    </label>
+                    <x-filament::button size="sm" color="danger" wire:click="rejectSelectedMeta" wire:confirm="{{ __('Alle aangevinkte meta-voorstellen afwijzen?') }}" icon="heroicon-o-x-mark">
+                        {{ __('Aangevinkte afwijzen') }}
+                    </x-filament::button>
+                </div>
+            @endif
             @foreach($record->metaSuggestions as $sug)
                 <div class="fi-section rounded-xl bg-white p-5 ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
                     <div class="flex items-start justify-between gap-4">
                         <div>
                             <code class="rounded bg-gray-100 px-2 py-0.5 text-sm font-medium text-gray-800 dark:bg-white/10 dark:text-gray-100">{{ $sug->field }}</code>
                             @if($sug->reason)<p class="mt-1 text-xs text-gray-500">{{ $sug->reason }}</p>@endif
+                            @if(! empty($sug->quality_notes))
+                                <div class="mt-2 rounded-lg bg-warning-50 p-2 text-xs text-warning-800 dark:bg-warning-500/10 dark:text-warning-300">
+                                    <p class="font-semibold">{{ __('Let op, dit voorstel voldoet niet aan alle regels') }}</p>
+                                    <ul class="list-disc ps-4">
+                                        @foreach((array) $sug->quality_notes as $melding)
+                                            <li>{{ $melding }}</li>
+                                        @endforeach
+                                    </ul>
+                                </div>
+                            @endif
+                            @if($sug->status === 'rejected' && $sug->rejection_reason)
+                                <p class="mt-1 text-xs text-gray-500">{{ __('Reden: :reden', ['reden' => $sug->rejection_reason]) }}</p>
+                            @endif
                         </div>
                         <div class="flex items-center gap-2">
                             <input type="checkbox" wire:model.live="selected.meta" value="{{ $sug->id }}" />
@@ -338,7 +362,9 @@
                     @if(in_array($sug->status, ['pending', 'edited', 'applied']))
                         <div class="mt-3 flex gap-2">
                             <x-filament::button size="sm" wire:click="applyMetaOne({{ $sug->id }})">Toepassen</x-filament::button>
-                            <x-filament::button size="sm" color="danger" wire:click="rejectMetaOne({{ $sug->id }})">Afwijzen</x-filament::button>
+                            @if($sug->status !== 'applied')
+                                <x-filament::button size="sm" color="danger" wire:click="rejectMetaOne({{ $sug->id }})">Afwijzen</x-filament::button>
+                            @endif
                         </div>
                     @endif
                 </div>

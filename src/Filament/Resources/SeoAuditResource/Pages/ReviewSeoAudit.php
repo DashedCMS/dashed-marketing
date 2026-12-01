@@ -35,6 +35,9 @@ class ReviewSeoAudit extends Page
      */
     public array $editedMeta = [];
 
+    /** Optionele reden bij afwijzen van meta-voorstellen, los of in bulk. */
+    public string $metaRejectReason = '';
+
     /**
      * @var array<int, string>
      */
@@ -297,8 +300,38 @@ class ReviewSeoAudit extends Page
 
     public function rejectMetaOne(int $id): void
     {
-        $this->record->metaSuggestions()->where('id', $id)->update(['status' => 'rejected']);
-        Notification::make()->title(__('Meta voorstel afgewezen'))->send();
+        $this->rejectMeta([$id]);
+    }
+
+    /** Alle aangevinkte meta-voorstellen in een keer afwijzen. */
+    public function rejectSelectedMeta(): void
+    {
+        $this->rejectMeta(array_map('intval', (array) ($this->selected['meta'] ?? [])));
+    }
+
+    /**
+     * Legt per voorstel vast wie, wanneer en waarom. Alleen binnen deze audit:
+     * de id's komen uit de browser.
+     *
+     * @param  array<int, int>  $ids
+     */
+    protected function rejectMeta(array $ids): void
+    {
+        $aantal = 0;
+
+        foreach ($this->record->metaSuggestions()->whereIn('id', $ids)->get() as $suggestion) {
+            if ($suggestion->reject(auth()->id(), $this->metaRejectReason)) {
+                $aantal++;
+            }
+        }
+
+        $this->metaRejectReason = '';
+        $this->selected['meta'] = [];
+        $this->record->refresh();
+
+        Notification::make()
+            ->title($aantal === 1 ? __('Meta voorstel afgewezen') : __(':aantal meta voorstellen afgewezen', ['aantal' => $aantal]))
+            ->send();
     }
 
     public function applyBlockOne(int $id): void

@@ -42,6 +42,9 @@ class GenerateSeoAuditJob implements ShouldQueue
 
     protected ?BackgroundTask $task = null;
 
+    /** De samenvatting uit het eerste meta-antwoord met een samenvatting. */
+    protected ?string $metaSummary = null;
+
     protected int $taskStep = 0;
 
     public function __construct(
@@ -427,8 +430,77 @@ class GenerateSeoAuditJob implements ShouldQueue
 
     protected function suggestMeta(SeoAudit $audit, array $context): void
     {
-        $response = Ai::json(SeoAuditPromptBuilder::meta($context)) ?? [];
+        // Het meta-prompt vroeg om "het primaire keyword" zonder het mee te
+        // geven. De keywords-stap draait hiervoor, dus ze staan er al.
+        $keyword = $this->primaryKeyword($audit);
+        $siteId = $this->siteIdFor($audit);
+        $context['primary_keyword'] = $keyword;
+        $context['brand_rules'] = self::qualityAvailable()
+            ? \Dashed\DashedSeo\Quality\SeoTextQuality::brandPromptLines($siteId)
+            : [];
+
+        $prompt = SeoAuditPromptBuilder::meta($context);
+        $suggestions = $this->metaSuggestionsFrom(Ai::json($prompt) ?? []);
+        $notes = $this->qualityNotesFor($suggestions, $keyword, $siteId);
+
+        // Eén herkansing voor alles wat niet door de controle kwam. Per veld
+        // telt de versie met de minste meldingen.
+        $failing = array_filter($notes);
+
+        if ($failing !== []) {
+            $issues = [];
+            foreach ($failing as $field => $fieldNotes) {
+                foreach ($fieldNotes as $note) {
+                    $issues[] = "{$field}: {$note}";
+                }
+            }
+
+            $retry = $this->metaSuggestionsFrom(Ai::json(
+                \Dashed\DashedSeo\Quality\SeoTextQuality::retryPrompt($prompt, $issues)
+            ) ?? []);
+            $retryNotes = $this->qualityNotesFor($retry, $keyword, $siteId);
+
+            foreach (array_keys($failing) as $field) {
+                if (isset($retry[$field]) && count($retryNotes[$field] ?? []) < count($notes[$field])) {
+                    $suggestions[$field] = $retry[$field];
+                    $notes[$field] = $retryNotes[$field] ?? [];
+                }
+            }
+        }
+
+        foreach ($suggestions as $field => $s) {
+            $current = $this->currentMetaValue($audit, $field, $context);
+
+            $audit->metaSuggestions()->updateOrCreate(
+                ['field' => $field],
+                [
+                    'current_value' => $current,
+                    'suggested_value' => $s['value'],
+                    'reason' => $s['reason'],
+                    'priority' => $this->normalisePriority($s['priority']),
+                    'status' => 'pending',
+                    'quality_notes' => ($notes[$field] ?? []) === [] ? null : array_values($notes[$field]),
+                    'rejected_at' => null,
+                    'rejected_by' => null,
+                    'rejection_reason' => null,
+                ]
+            );
+        }
+
+        if ($this->metaSummary && empty($audit->analysis_summary)) {
+            $audit->update(['analysis_summary' => $this->metaSummary]);
+        }
+    }
+
+    /**
+     * De bruikbare voorstellen uit een AI-antwoord, per veld.
+     *
+     * @return array<string, array{value: string, reason: ?string, priority: ?string}>
+     */
+    protected function metaSuggestionsFrom(array $response): array
+    {
         $allowed = ['name', 'slug', 'excerpt', 'meta_title', 'meta_description'];
+        $out = [];
 
         foreach ((array) ($response['suggestions'] ?? []) as $s) {
             if (! is_array($s)) {
@@ -440,23 +512,78 @@ class GenerateSeoAuditJob implements ShouldQueue
                 continue;
             }
 
-            $current = $this->currentMetaValue($audit, $field, $context);
-
-            $audit->metaSuggestions()->updateOrCreate(
-                ['field' => $field],
-                [
-                    'current_value' => $current,
-                    'suggested_value' => trim($value),
-                    'reason' => $s['reason'] ?? null,
-                    'priority' => $this->normalisePriority($s['priority'] ?? null),
-                    'status' => 'pending',
-                ]
-            );
+            $out[$field] = [
+                'value' => trim($value),
+                'reason' => is_string($s['reason'] ?? null) ? $s['reason'] : null,
+                'priority' => is_string($s['priority'] ?? null) ? $s['priority'] : null,
+            ];
         }
 
-        if (! empty($response['summary']) && empty($audit->analysis_summary)) {
-            $audit->update(['analysis_summary' => $response['summary']]);
+        if ($this->metaSummary === null && ! empty($response['summary']) && is_string($response['summary'])) {
+            $this->metaSummary = $response['summary'];
         }
+
+        return $out;
+    }
+
+    /**
+     * Meldingen van SeoTextQuality per veld. Alleen voor meta title en meta
+     * description, en alleen als dashed-seo er is; zonder dat pakket blijft
+     * alles zoals het was.
+     *
+     * @param  array<string, array{value: string}>  $suggestions
+     * @return array<string, array<int, string>>
+     */
+    protected function qualityNotesFor(array $suggestions, ?string $keyword, ?string $siteId = null): array
+    {
+        if (! self::qualityAvailable()) {
+            return [];
+        }
+
+        $notes = [];
+
+        foreach (['meta_title', 'meta_description'] as $field) {
+            if (isset($suggestions[$field])) {
+                $notes[$field] = \Dashed\DashedSeo\Quality\SeoTextQuality::check($field, $suggestions[$field]['value'], $siteId, $keyword);
+            }
+        }
+
+        return $notes;
+    }
+
+    /**
+     * De site van het onderwerp, voor de merkregels en drempels. Een audit
+     * heeft zelf geen site; zonder site_ids op het onderwerp valt
+     * Customsetting terug op de actieve site, en dat is op een site met maar
+     * een site ook de goede.
+     */
+    protected function siteIdFor(SeoAudit $audit): ?string
+    {
+        $siteIds = $audit->subject?->site_ids ?? null;
+
+        if (is_array($siteIds) && $siteIds !== []) {
+            $eerste = reset($siteIds);
+
+            return is_scalar($eerste) && (string) $eerste !== '' ? (string) $eerste : null;
+        }
+
+        return null;
+    }
+
+    protected function primaryKeyword(SeoAudit $audit): ?string
+    {
+        $keyword = $audit->keywords()
+            ->where('type', 'primary')
+            ->orderByRaw("CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END")
+            ->orderBy('id')
+            ->value('keyword');
+
+        return is_string($keyword) && trim($keyword) !== '' ? trim($keyword) : null;
+    }
+
+    protected static function qualityAvailable(): bool
+    {
+        return class_exists(\Dashed\DashedSeo\Quality\SeoTextQuality::class);
     }
 
     private function currentMetaValue(SeoAudit $audit, string $field, array $context): ?string

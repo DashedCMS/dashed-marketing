@@ -90,6 +90,14 @@ TXT;
         $instruction = $context['user_instruction'] ? "Instructie: {$context['user_instruction']}\n\n" : '';
         $brand = $context['brand'];
         $subject = $context['subject'];
+        $keyword = trim((string) ($context['primary_keyword'] ?? ''));
+        $keywordRule = $keyword !== ''
+            ? "- meta_title: 50-60 tekens, bevat het primaire keyword \"{$keyword}\" letterlijk.\n- meta_description: 140-160 tekens, bevat \"{$keyword}\", eindigt met subtiele CTA."
+            : "- meta_title: 50-60 tekens, noemt waar de pagina over gaat.\n- meta_description: 140-160 tekens, eindigt met subtiele CTA.";
+        $brandRules = '';
+        foreach ((array) ($context['brand_rules'] ?? []) as $regel) {
+            $brandRules .= "\n- {$regel}";
+        }
 
         return <<<TXT
 {$instruction}Stel meta-verbeteringen voor voor "{$subject['name']}" (locale: {$context['locale']}).
@@ -102,11 +110,10 @@ Merk-context:
 
 Regels (hard):
 - Veld-opties: name, slug, excerpt, meta_title, meta_description.
-- meta_title: 50-60 tekens, bevat primair keyword.
-- meta_description: 140-160 tekens, eindigt met subtiele CTA.
+{$keywordRule}
 - slug: kort, lowercase, alleen voorstellen als de huidige echt slechter is.
 - Als een veld al goed is, laat het WEG uit suggestions.
-- Geen em-dashes, geen AI-clichés.
+- Geen em-dashes, geen AI-clichés.{$brandRules}
 
 Retourneer JSON: {"summary": "...", "suggestions": [{"field": "meta_title", "suggested_value": "...", "reason": "...", "priority": "high|medium|low"}]}
 TXT;
